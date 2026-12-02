@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 class UserInput(BaseModel):
     """Schema for parsing user-provided account information."""
-    identifier: str = Field(description = "Identifier, which can be a customer ID, email, or phone number.")
+    identifier: str = Field(default="", description="Identifier, which can be a customer ID, email, or phone number. Empty string if not provided.")
 
 
 structured_llm = model.with_structured_output(schema=UserInput)
@@ -74,10 +74,17 @@ def verify_info(state: State):
         user_input = state["messages"][-1] 
     
         # Parse for customer ID
-        parsed_info = structured_llm.invoke([SystemMessage(content=structured_system_prompt)] + [user_input])
-    
-        # Extract details
-        identifier = parsed_info.identifier
+        try:
+            parsed_info = structured_llm.invoke([SystemMessage(content=structured_system_prompt)] + [user_input])
+            identifier = parsed_info.identifier
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning("Identifier extraction by the model failed, using pattern match: %s", e)
+            identifier = ""
+        if not identifier:
+            import re
+            match = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+|\+[\d\s()-]{6,}|\b\d+\b", str(user_input.content))
+            identifier = match.group(0).strip() if match else ""
     
         customer_id = None
         # Attempt to find the customer ID

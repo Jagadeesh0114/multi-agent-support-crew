@@ -32,3 +32,8 @@ dependencies = [
 
 [tool.setuptools]
 packages = ["agents", "utils"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
