@@ -1,6 +1,6 @@
 from agents.music_store.invoice_agent import graph as invoice_agent
 from agents.music_store.music_agent import graph as music_agent
-from utils.models import model
+from utils.models import model, resilience_middleware
 
 from langchain.agents import create_agent
 from langchain.tools import tool, ToolRuntime
@@ -73,5 +73,6 @@ supervisor = create_agent(
     tools=[call_invoice_information_subagent, call_music_catalog_subagent], 
     name="supervisor",
     system_prompt=supervisor_prompt, 
-    state_schema=State, 
+    state_schema=State,
+    middleware=resilience_middleware(),
 )

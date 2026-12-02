@@ -1,4 +1,4 @@
-from utils.models import model
+from utils.models import model, resilience_middleware
 from utils.utils import get_engine_for_chinook_db
 from langchain_community.utilities.sql_database import SQLDatabase
 from typing_extensions import TypedDict
@@ -106,4 +106,4 @@ invoice_subagent_prompt = """
     """
 
 # Define the subagent 
-graph = create_agent(model, tools=invoice_tools, name="invoice_information_subagent", system_prompt=invoice_subagent_prompt, state_schema=State)
+graph = create_agent(model, tools=invoice_tools, name="invoice_information_subagent", system_prompt=invoice_subagent_prompt, state_schema=State, middleware=resilience_middleware())

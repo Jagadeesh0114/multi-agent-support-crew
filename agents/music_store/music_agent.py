@@ -1,4 +1,4 @@
-from utils.models import model
+from utils.models import model, fallback_model, invoke_with_resilience
 from utils.utils import get_engine_for_chinook_db
 from langchain_community.utilities.sql_database import SQLDatabase
 from typing_extensions import TypedDict
@@ -91,6 +91,7 @@ def check_for_songs(song_title):
 
 music_tools = [get_albums_by_artist, get_tracks_by_artist, get_songs_by_genre, check_for_songs]
 llm_with_music_tools = model.bind_tools(music_tools)
+fallback_with_music_tools = fallback_model.bind_tools(music_tools) if fallback_model else None
 
 
 # Node
@@ -139,7 +140,7 @@ def music_assistant(state: State):
     """
 
     # Invoke the model
-    response = llm_with_music_tools.invoke([SystemMessage(music_assistant_prompt)] + state["messages"])
+    response = invoke_with_resilience(llm_with_music_tools, fallback_with_music_tools, [SystemMessage(music_assistant_prompt)] + state["messages"])
     
     # Update the state
     return {"messages": [response]}

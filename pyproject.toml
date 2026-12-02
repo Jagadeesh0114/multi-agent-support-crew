@@ -28,6 +28,7 @@ dependencies = [
     "tavily-python>=0.7.21",
     "langchain-groq>=1.2.1",
     "langchain-google-genai>=4.2.2",
+    "streamlit>=1.68.0",
 ]
 
 [tool.setuptools]

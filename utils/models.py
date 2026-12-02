@@ -1,95 +1,45 @@
 """
-Model Initialization File
+Model configuration.
 
-Configures the LLM model used throughout the workshop notebook.
-
-Default: Anthropic (claude-haiku-4-5).
-
-To swap providers:
-  1. Comment out the Default Models section below.
-  2. Uncomment the section for your desired provider.
-  3. Follow the setup notes inline.
-
-Provider sections included (commented out by default):
-  - Azure OpenAI  (needs AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT)
-  - AWS Bedrock   (needs AWS credentials + AWS_MODEL_ARN)
-  - Google Vertex (needs GOOGLE_APPLICATION_CREDENTIALS)
+MODEL picks the main AI model and FALLBACK_MODEL (optional) a backup, both from .env.
+Examples:  MODEL="groq:qwen/qwen3.8-27b"   FALLBACK_MODEL="google_genai:gemini-2.5-flash"
 """
+import os
+import time
 
 from dotenv import load_dotenv
+
 load_dotenv(override=True)
-from langchain.chat_models import init_chat_model
+from langchain.chat_models import init_chat_model  # noqa: E402
+
+MODEL_NAME = os.getenv("MODEL", "groq:openai/gpt-oss-120b")
+FALLBACK_MODEL_NAME = os.getenv("FALLBACK_MODEL", "").strip()
+
+model = init_chat_model(MODEL_NAME)
+fallback_model = init_chat_model(FALLBACK_MODEL_NAME) if FALLBACK_MODEL_NAME else None
 
 
-# ---- Default Models -------------------------------------------------------
-# model = init_chat_model("openai:gpt-4.1-mini")
+def resilience_middleware():
+    """For agents built with create_agent: retry a failed model call, then switch to the backup model."""
+    from langchain.agents.middleware import ModelFallbackMiddleware, ModelRetryMiddleware
 
-# Use Anthropic by default
-import os
-model = init_chat_model(os.getenv("MODEL", "groq:openai/gpt-oss-120b"))
-
-
-# ---- Azure OpenAI ---------------------------------------------------------
-# from langchain_openai import AzureChatOpenAI
-# from azure.identity import InteractiveBrowserCredential
-
-# credential = InteractiveBrowserCredential()
-
-# def get_token():
-#     token = credential.get_token("https://cognitiveservices.azure.com/.default")
-#     return token.token
-
-# Make sure AZURE_OPENAI_API_KEY and AZURE_OPENAI_ENDPOINT are set.
-
-# Azure OpenAI: Using environment variables
-# model = AzureChatOpenAI(
-#     azure_deployment="gpt-4o",
-#     streaming=True,
-# )
-
-# Azure OpenAI: Using Azure AD
-# model = AzureChatOpenAI(
-#     api_version="2024-03-01-preview",
-#     azure_endpoint="https://deployment.openai.azure.com/",
-#     azure_deployment="gpt-4o",
-#     azure_ad_token_provider=get_token,
-# )
+    middleware = []
+    if fallback_model is not None:
+        middleware.append(ModelFallbackMiddleware(fallback_model))
+    middleware.append(ModelRetryMiddleware(max_retries=2, on_failure="error", initial_delay=1.0))
+    return middleware
 
 
-# ---- AWS Bedrock ----------------------------------------------------------
-# import os
-# from langchain_aws import ChatBedrockConverse
-
-# AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-# AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-# AWS_REGION_NAME = os.getenv("AWS_REGION_NAME")
-# AWS_MODEL_ARN = os.getenv("AWS_MODEL_ARN")
-
-# model = ChatBedrockConverse(
-#     aws_access_key_id=AWS_ACCESS_KEY_ID,
-#     aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-#     region_name=AWS_REGION_NAME,
-#     provider="anthropic",
-#     model_id=AWS_MODEL_ARN,
-# )
-
-
-# ---- Google Vertex AI -----------------------------------------------------
-# Make sure your Vertex AI credentials are set up and GOOGLE_APPLICATION_CREDENTIALS
-# points to the JSON file.
-
-# import os
-# from pathlib import Path
-# from langchain.chat_models import init_chat_model
-
-# # Resolve project root and load .env (utils/ -> project root is one level up)
-# project_root = Path(__file__).resolve().parent.parent
-# load_dotenv(dotenv_path=project_root / ".env", override=True)
-
-# # Make the credentials path absolute if it was given as a relative path
-# if "GOOGLE_APPLICATION_CREDENTIALS" in os.environ:
-#     cred_path = os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
-#     if not os.path.isabs(cred_path):
-#         os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(project_root / cred_path.lstrip("./"))
-
-# model = init_chat_model("google_vertexai:gemini-2.5-flash")
+def invoke_with_resilience(primary, backup, messages, retries=2, delay=1.0):
+    """For hand-built nodes: same idea - retry the main model, then try the backup."""
+    last_error = None
+    for attempt in range(retries + 1):
+        try:
+            return primary.invoke(messages)
+        except Exception as e:  # e.g. Groq "tool call validation failed"
+            last_error = e
+            if attempt < retries:
+                time.sleep(delay * (2 ** attempt))
+    if backup is not None:
+        return backup.invoke(messages)
+    raise last_error
