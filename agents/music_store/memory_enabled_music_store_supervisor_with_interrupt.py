@@ -28,8 +28,7 @@ from pydantic import BaseModel, Field
 
 class UserInput(BaseModel):
     """Schema for parsing user-provided account information."""
-    identifier: str = Field(description = "Identifier, which can be a customer ID, email, or phone number.")
-
+    identifier: str = Field(default="", description="Identifier, which can be a customer ID, email, or phone number. Empty string if not provided.")
 
 structured_llm = model.with_structured_output(schema=UserInput)
 structured_system_prompt = """You are a customer service representative responsible for extracting customer identifier.\n 
@@ -38,31 +37,26 @@ If they haven't provided the information yet, return an empty string for the fil
 
 
 # Helper 
+from sqlalchemy import text
+
 def get_customer_id_from_identifier(identifier: str) -> Optional[int]:
     """
-    Retrieve Customer ID using an identifier, which can be a customer ID, email, or phone number.
-    
-    Args:
-        identifier (str): The identifier can be customer ID, email, or phone.
-    
-    Returns:
-        Optional[int]: The CustomerId if found, otherwise None.
+    Look up a customer by ID, email or phone. Returns the CustomerId ONLY if
+    that customer really exists in the database, otherwise None.
+    Uses parameterized SQL, so user text is never pasted into the query.
     """
+    identifier = identifier.strip()
     if identifier.isdigit():
-        return int(identifier)
-    elif identifier[0] == "+":
-        query = f"SELECT CustomerId FROM Customer WHERE Phone = '{identifier}';"
-        result = db.run(query)
-        formatted_result = ast.literal_eval(result)
-        if formatted_result:
-            return formatted_result[0][0]
+        query, params = "SELECT CustomerId FROM Customer WHERE CustomerId = :value", {"value": int(identifier)}
     elif "@" in identifier:
-        query = f"SELECT CustomerId FROM Customer WHERE Email = '{identifier}';"
-        result = db.run(query)
-        formatted_result = ast.literal_eval(result)
-        if formatted_result:
-            return formatted_result[0][0]
-    return None 
+        query, params = "SELECT CustomerId FROM Customer WHERE lower(Email) = lower(:value)", {"value": identifier}
+    elif identifier.startswith("+"):
+        query, params = "SELECT CustomerId FROM Customer WHERE Phone = :value", {"value": identifier}
+    else:
+        return None
+    with engine.connect() as conn:
+        row = conn.execute(text(query), params).fetchone()
+    return row[0] if row else None
 
 # Node
 
@@ -79,18 +73,25 @@ def verify_info(state: State):
 
         user_input = state["messages"][-1] 
     
-        # Parse for customer ID
-        parsed_info = structured_llm.invoke([SystemMessage(content=structured_system_prompt)] + [user_input])
+        # Parse for customer ID: ask the AI first, fall back to a simple pattern match
+        try:
+            parsed_info = structured_llm.invoke([SystemMessage(content=structured_system_prompt)] + [user_input])
+            identifier = parsed_info.identifier
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning("Identifier extraction by the model failed, using pattern match: %s", e)
+            identifier = ""
+        if not identifier:
+            import re
+            match = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+|\+[\d\s()-]{6,}|\b\d+\b", str(user_input.content))
+            identifier = match.group(0).strip() if match else ""
     
-        # Extract details
-        identifier = parsed_info.identifier
-    
-        customer_id = ""
+        customer_id = None
         # Attempt to find the customer ID
-        if (identifier):
+        if identifier:
             customer_id = get_customer_id_from_identifier(identifier)
     
-        if customer_id != "":
+        if customer_id is not None:
             intent_message = AIMessage(
                 content= f"Thank you for providing your information! I was able to verify your account with customer id {customer_id}."
             )
@@ -153,10 +154,12 @@ def load_memory(state: State, store: BaseStore):
 
 class UserProfile(BaseModel):
     customer_id: str = Field(
+        default="",
         description="The customer ID of the customer"
     )
     music_preferences: List[str] = Field(
-        description="The music preferences of the customer"
+        default_factory=list,
+        description="The music preferences of the customer. Use an empty list if none were mentioned."
     )
 
 create_memory_prompt = """You are an expert analyst that is observing a conversation that has taken place between a customer and a customer support assistant. The customer support assistant works for a digital music store, and has utilized a multi-agent team to answer the customer's request. 
@@ -198,15 +201,20 @@ Reminder: Take a deep breath and think carefully before responding.
 def create_memory(state: State, store: BaseStore):
     user_id = str(state["customer_id"])
     namespace = ("memory_profile", user_id)
-    formatted_memory = state["loaded_memory"]
+    formatted_memory = state.get("loaded_memory", "")
     formatted_system_message = SystemMessage(content=create_memory_prompt.format(conversation=state["messages"], memory_profile=formatted_memory))
     # Anthropic requires at least one user message along with the system message
     user_prompt = HumanMessage(content="Please analyze the conversation and update the customer's memory profile according to the instructions.")
-    updated_memory = model.with_structured_output(UserProfile).invoke([formatted_system_message, user_prompt])
+    try:
+        updated_memory = model.with_structured_output(UserProfile).invoke([formatted_system_message, user_prompt])
+    except Exception as e:
+        # Saving memory is a bonus step: if it fails, keep the conversation alive
+        import logging
+        logging.getLogger(__name__).warning("create_memory skipped: %s", e)
+        return {}
     key = "user_memory"
     # Convert Pydantic model to dict to avoid pickle serialization issues on restart
     store.put(namespace, key, {"memory": updated_memory.model_dump()})
-
 
 multi_agent_final = StateGraph(State, input_schema = InputState) 
 multi_agent_final.add_node("verify_info", verify_info)

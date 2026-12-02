@@ -37,31 +37,26 @@ If they haven't provided the information yet, return an empty string for the fil
 from typing import Optional
 
 # Helper 
+from sqlalchemy import text
+
 def get_customer_id_from_identifier(identifier: str) -> Optional[int]:
     """
-    Retrieve Customer ID using an identifier, which can be a customer ID, email, or phone number.
-    
-    Args:
-        identifier (str): The identifier can be customer ID, email, or phone.
-    
-    Returns:
-        Optional[int]: The CustomerId if found, otherwise None.
+    Look up a customer by ID, email or phone. Returns the CustomerId ONLY if
+    that customer really exists in the database, otherwise None.
+    Uses parameterized SQL, so user text is never pasted into the query.
     """
+    identifier = identifier.strip()
     if identifier.isdigit():
-        return int(identifier)
-    elif identifier[0] == "+":
-        query = f"SELECT CustomerId FROM Customer WHERE Phone = '{identifier}';"
-        result = db.run(query)
-        formatted_result = ast.literal_eval(result)
-        if formatted_result:
-            return formatted_result[0][0]
+        query, params = "SELECT CustomerId FROM Customer WHERE CustomerId = :value", {"value": int(identifier)}
     elif "@" in identifier:
-        query = f"SELECT CustomerId FROM Customer WHERE Email = '{identifier}';"
-        result = db.run(query)
-        formatted_result = ast.literal_eval(result)
-        if formatted_result:
-            return formatted_result[0][0]
-    return None 
+        query, params = "SELECT CustomerId FROM Customer WHERE lower(Email) = lower(:value)", {"value": identifier}
+    elif identifier.startswith("+"):
+        query, params = "SELECT CustomerId FROM Customer WHERE Phone = :value", {"value": identifier}
+    else:
+        return None
+    with engine.connect() as conn:
+        row = conn.execute(text(query), params).fetchone()
+    return row[0] if row else None
 
 # Node
 
@@ -84,12 +79,12 @@ def verify_info(state: State):
         # Extract details
         identifier = parsed_info.identifier
     
-        customer_id = ""
+        customer_id = None
         # Attempt to find the customer ID
-        if (identifier):
+        if identifier:
             customer_id = get_customer_id_from_identifier(identifier)
     
-        if customer_id != "":
+        if customer_id is not None:
             intent_message = AIMessage(
                 content= f"Thank you for providing your information! I was able to verify your account with customer id {customer_id}."
             )

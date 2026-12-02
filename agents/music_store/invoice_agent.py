@@ -17,41 +17,44 @@ class State(InputState):
     customer_id: NotRequired[int]
     loaded_memory: NotRequired[str]
 
-@tool 
+@tool
 def get_invoices_by_customer_sorted_by_date(runtime: ToolRuntime) -> list[dict]:
     """
     Look up all invoices for a customer using their ID, the customer ID is in a state variable, so you will not see it in the message history.
-    The invoices are sorted in descending order by invoice date, which helps when the customer wants to view their most recent/oldest invoice, or if 
+    The invoices are sorted in descending order by invoice date, which helps when the customer wants to view their most recent/oldest invoice, or if
     they want to view invoices within a specific date range.
-    
+
     Returns:
         list[dict]: A list of invoices for the customer.
     """
-    # customer_id = state.get("customer_id", "Unknown user")
-    customer_id = runtime.state.get("customer_id", {})
-    return db.run(f"SELECT * FROM Invoice WHERE CustomerId = {customer_id} ORDER BY InvoiceDate DESC;")
+    customer_id = runtime.state.get("customer_id")
+    return db.run(
+        "SELECT * FROM Invoice WHERE CustomerId = :cid ORDER BY InvoiceDate DESC;",
+        parameters={"cid": customer_id},
+    )
 
 
-@tool 
+@tool
 def get_invoices_sorted_by_unit_price(runtime: ToolRuntime) -> list[dict]:
     """
     Use this tool when the customer wants to know the details of one of their invoices based on the unit price/cost of the invoice.
-    This tool looks up all invoices for a customer, and sorts the unit price from highest to lowest. In order to find the invoice associated with the customer, 
+    This tool looks up all invoices for a customer, and sorts the unit price from highest to lowest. In order to find the invoice associated with the customer,
     we need to know the customer ID. The customer ID is in a state variable, so you will not see it in the message history.
 
     Returns:
         list[dict]: A list of invoices sorted by unit price.
     """
-    # customer_id = state.get("customer_id", "Unknown user")
-    query = f"""
+    customer_id = runtime.state.get("customer_id")
+    return db.run(
+        """
         SELECT Invoice.*, InvoiceLine.UnitPrice
         FROM Invoice
         JOIN InvoiceLine ON Invoice.InvoiceId = InvoiceLine.InvoiceId
-        WHERE Invoice.CustomerId = {customer_id}
+        WHERE Invoice.CustomerId = :cid
         ORDER BY InvoiceLine.UnitPrice DESC;
-    """
-    customer_id = runtime.state.get("customer_id", {})
-    return db.run(query)
+        """,
+        parameters={"cid": customer_id},
+    )
 
 
 @tool
@@ -65,18 +68,19 @@ def get_employee_by_invoice_and_customer(runtime: ToolRuntime, invoice_id: int) 
     Returns:
         dict: Information about the employee associated with the invoice.
     """
-    # customer_id = state.get("customer_id", "Unknown user")
-    customer_id = runtime.state.get("customer_id", {})
-    query = f"""
+    customer_id = runtime.state.get("customer_id")
+    employee_info = db.run(
+        """
         SELECT Employee.FirstName, Employee.Title, Employee.Email
         FROM Employee
         JOIN Customer ON Customer.SupportRepId = Employee.EmployeeId
         JOIN Invoice ON Invoice.CustomerId = Customer.CustomerId
-        WHERE Invoice.InvoiceId = ({invoice_id}) AND Invoice.CustomerId = ({customer_id});
-    """
-    
-    employee_info = db.run(query, include_columns=True)
-    
+        WHERE Invoice.InvoiceId = :invoice_id AND Invoice.CustomerId = :cid;
+        """,
+        include_columns=True,
+        parameters={"invoice_id": invoice_id, "cid": customer_id},
+    )
+
     if not employee_info:
         return f"No employee found for invoice ID {invoice_id} and customer identifier {customer_id}."
     return employee_info
