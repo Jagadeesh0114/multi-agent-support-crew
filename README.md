@@ -1,223 +1,156 @@
-# LangGraph 101
+# 🎵 Multi-Agent Support Crew
 
-Welcome to LangGraph 101! 
+A customer-support assistant for an online music store, built from **three cooperating AI agents**:
+a **supervisor** that reads each question and routes it to a **Music agent** (catalog: artists, albums, songs, genres)
+or an **Invoice agent** (the customer's own purchases), after first **verifying who the customer is**.
 
-## Introduction
-This repository contains hands-on tutorials for learning LangChain, LangGraph, and Deep Agents, organized into two learning tracks:
+It runs **for free** on Groq's free tier, with Gemini as an automatic backup, and comes with a chat app and
+**45 automated tests** that run on every push.
 
-- **101**: Fundamentals of building agents with LangChain and LangGraph
-- **201**: Advanced patterns including multi-agent systems, deep agents, and production workflows
+> **Based on** [langchain-ai/langgraph-101](https://github.com/langchain-ai/langgraph-101) (MIT License).
+> I took its music-store multi-agent demo, audited the code, fixed the bugs and gaps I found, and added tests, CI,
+> resilience and a chat app. Everything I changed is listed below.
 
-To understand how these frameworks relate to each other, see [LangChain vs LangGraph vs Deep Agents](https://docs.langchain.com/oss/python/concepts/products).
+![Tests](https://github.com/Jagadeesh0114/multi-agent-support-crew/actions/workflows/tests.yml/badge.svg)
 
-This is a condensed version of LangChain Academy, intended to be run in a session with a LangChain engineer. If you're interested in going into more depth, or working through tutorials on your own, check out [LangChain Academy](https://academy.langchain.com/courses/intro-to-langgraph)! LangChain Academy has helpful pre-recorded videos from our LangChain engineers.
+---
 
-## What's Inside
+## Demo
 
-### 101 - Fundamentals (`notebooks/101/`)
-- **101_langchain_langgraph.ipynb**: Build your first agent with models, tools, memory, and streaming
-- **102_middleware.ipynb**: Middleware, human-in-the-loop patterns, and guardrails
+| Music question → Music agent | Invoice question → Invoice agent |
+|---|---|
+| ![Music agent answering](docs/screenshots/chat-music.png) | ![Invoice agent answering](docs/screenshots/chat-invoice.png) |
 
-### 201 - Production Patterns (`notebooks/201/`)
-- **email_agent.ipynb**: Build a stateful email triage and response agent
-- **multi_agent.ipynb**: Multi-agent systems with supervisors and specialized sub-agents
-- **research_agent.ipynb**: Deep research agent with parallel sub-researchers
-- **deepagents.ipynb**: Build a research agent from scratch with DeepAgents -- covers AGENTS.md, skills, backends, long-term memory, HITL, and more
+---
 
-### Agents (`agents/`)
-Standalone agent implementations that run in LangGraph Studio via `langgraph dev`:
-- **`agents/101/`** - Simple weather agent from the 101 notebook
-- **`agents/email_agent/`** - Email triage agent
-- **`agents/music_store/`** - Multi-agent music store (supervisor + subagents)
-- **`agents/researcher/`** - Deep research agent with parallel sub-researchers
-- **`agents/deep_agent/`** - DeepAgents research agent with AGENTS.md, skills (LinkedIn post, Twitter/X post), long-term memory, and HITL
+## How it works
 
-All notebooks use the latest **LangChain**, **LangGraph**, and **DeepAgents** primitives, including `create_agent()`, `create_deep_agent()`, middleware, and interrupt patterns.
-
-## Project Structure
-
-```
-langgraph-101/
-├── notebooks/
-│   ├── 101/                          # Fundamentals
-│   │   ├── 101_langchain_langgraph.ipynb
-│   │   └── 102_middleware.ipynb
-│   └── 201/                          # Production Patterns
-│       └── deep_agents.ipynb
-│       ├── email_agent.ipynb
-│       ├── multi_agent.ipynb
-│       ├── research_agent.ipynb
-
-├── agents/                           # Standalone agents for LangGraph Studio
-│   ├── 101/agent.py
-│   ├── email_agent/graph.py
-│   ├── music_store/                  # Multi-agent supervisor + subagents
-│   ├── researcher/                   # Deep research agent
-│   └── deep_agent/                   # DeepAgents research agent
-│       ├── agent.py                  # Agent definition
-│       ├── AGENTS.md                 # Agent identity & instructions
-│       └── skills/                   # On-demand capabilities
-│           ├── linkedin-post/SKILL.md
-│           └── twitter-post/SKILL.md
-├── utils/
-│   ├── models.py                     # Centralized model configuration
-│   └── utils.py                      # Shared utilities
-├── langgraph.json                    # Agent registry for langgraph dev
-└── .env                              # API keys (not committed)
+```mermaid
+flowchart LR
+    C([Customer]) --> V[Verify identity<br/>ID, email or phone]
+    V -- not found --> A[Ask again] --> V
+    V -- verified --> M[Load memory<br/>saved music taste]
+    M --> S{{Supervisor}}
+    S --> MA[Music agent<br/>4 SQL tools]
+    S --> IA[Invoice agent<br/>3 SQL tools]
+    MA --> S
+    IA --> S
+    S --> W[Save memory] --> R([Reply])
+    DB[(Chinook music-store<br/>SQLite database)] -.-> MA
+    DB -.-> IA
 ```
 
-## Context
+- **Verify identity**: the customer gives an ID, email or phone number, which is checked against the database.
+- **Supervisor**: an agent whose "tools" are the two sub-agents; it decides who should answer.
+- **Music / Invoice agents**: each has its own SQL tools over the Chinook sample database.
+- **Memory**: remembers each customer's music taste across conversations.
 
-At LangChain, we aim to make it easy to build LLM applications. One type of LLM application you can build is an agent. There's a lot of excitement around building agents because they can automate a wide range of tasks that were previously impossible. 
+---
 
-In practice though, it is incredibly difficult to build systems that reliably execute on these tasks. As we've worked with our users to put agents into production, we've learned that more control is often necessary. You might need an agent to always call a specific tool first or use different prompts based on its state.
+## What I improved
 
-To tackle this problem, we've built [LangGraph](https://docs.langchain.com/oss/python/langgraph/overview) — a framework for building agent and multi-agent applications. Separate from the LangChain package, LangGraph's core design philosophy is to help developers add better precision and control into agent workflows, suitable for the complexity of real-world systems.
+### Bugs found and fixed
 
-For complex, multi-step tasks that require planning, filesystem access, and delegation, we've built [Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) — an agent harness on top of LangGraph that provides built-in tools, context management, and skills out of the box.
+| # | Problem in the original | Fix | Proven by |
+|---|---|---|---|
+| 1 | The "invoices by unit price" tool **crashed every time**: it used `customer_id` before defining it | Define it before the query | `test_invoice_tools.py` |
+| 2 | **Anyone could read anyone's invoices**: any number was accepted as a customer ID, and a failed email lookup was reported as *"verified… customer id None"* | Only accept customers that really exist; never report a failed lookup as verified | `test_verification.py` |
+| 3 | **SQL injection**: text from the AI was pasted straight into SQL (an artist like *Guns N' Roses* broke the query) | Parameterized SQL in all 7 tools and in the identity lookup | `test_music_tools.py`, `test_invoice_tools.py` |
+| 4 | The database was **downloaded from the internet on every import**, a separate copy per agent (startup failed when the connection dropped) | Load once from a local file, shared by all agents | `test_database.py` |
+| 5 | A **paid model was hard-coded** | Model chosen in `.env`; runs on free Groq | — |
+| 6 | **One imperfect AI response crashed the whole conversation** (the identity and memory steps required a perfectly filled form) | Sensible defaults, a pattern-match backup for IDs/emails/phones, and the memory step can never crash a reply | `test_verification.py`, `test_memory.py` |
 
-## Pre-work
+### Added
 
-### Clone the LangGraph 101 repo
-```
-git clone https://github.com/langchain-ai/langgraph-101.git
-```
+| | What | Where |
+|---|---|---|
+| A | **45 tests** that need **no API key** (fake models stand in for the AI, including models that fail on purpose) | `tests/` |
+| B | **GitHub Actions CI**: every push runs the tests | `.github/workflows/tests.yml` |
+| C | **Streamlit chat app** showing which agent handled each answer, verification status and remembered taste | `app/` |
+| D | **Retry + backup model**: a failed model call is retried, then sent to Gemini | `utils/models.py` |
+| E | Supervisor rules: identity can't be switched mid-conversation; always call a sub-agent instead of stalling | `music_store_supervisor.py` |
 
+### Things the tests caught along the way
+- A fix that had been applied to only **one of the two** verification graphs.
+- Free models occasionally return malformed tool calls; that is why the retry + backup layer exists.
 
-### Create an environment 
-Ensure you have a recent version of pip and python installed
-```
-$ cd langgraph-101
-# Copy the .env.example file to .env
-cp .env.example .env
-```
-If you run into issues with setting up the python environment or acquiring the necessary API keys due to any restrictions (ex. corporate policy), contact your LangChain representative and we'll find a work-around!
+---
 
-### Package Installation
-Ensure you have a recent version of pip and python installed
-```
-# Install uv if you haven't already
-pip install uv
+## Run it yourself (free)
 
-# Install the package, allowing for pre-release 
-uv sync
-
-# Activate the virtual environment
-source .venv/bin/activate
-```
-
-### Running Agents Locally
-
-You can run the agents in this repository locally using `langgraph dev`. This gives you:
-- A local API server for your agents
-- LangGraph Studio UI for testing and debugging
-- Hot-reloading during development
+**Needs:** [uv](https://docs.astral.sh/uv/), a free [Groq API key](https://console.groq.com), and optionally a free [Gemini API key](https://aistudio.google.com) for the backup model.
 
 ```bash
-# From the root directory, start the LangGraph development server
-langgraph dev
-
-# This will start a local server and provide:
-# - API endpoint for your agents (typically http://localhost:2024)
-# - LangGraph Studio UI link
+git clone https://github.com/Jagadeesh0114/multi-agent-support-crew.git
+cd multi-agent-support-crew
+uv sync
+cp .env.example .env      # Windows: copy .env.example .env
 ```
 
-The `langgraph.json` configuration file defines which agents are available. You can interact with agents via the API or through LangGraph Studio's visual interface.
+Put this in `.env`:
 
-For more details, see the [LangGraph CLI documentation](https://docs.langchain.com/langsmith/cli#langgraph-cli).
+```
+GROQ_API_KEY="your-groq-key"
+GOOGLE_API_KEY="your-gemini-key"
+MODEL="groq:qwen/qwen3.8-27b"
+FALLBACK_MODEL="google_genai:gemini-2.5-flash"
+```
 
-### Model Configuration
+**Chat app**
+```bash
+uv run streamlit run app/streamlit_app.py
+```
+Try: `My customer ID is 5` → `What albums do you have by AC/DC?` → `Which of my invoices had the highest unit price?`
+(Customer IDs 1–59 exist; try `999` to see verification refuse it.)
 
-This repository uses a **centralized utils module** (`utils/`) to avoid code duplication. All model configurations and shared utilities are defined here:
-- **`utils/models.py`** - LLM model initialization (OpenAI, Anthropic, Azure, Bedrock, Vertex AI)
-- **`utils/utils.py`** - Shared utility functions (`show_graph`, `get_engine_for_chinook_db`)
+**LangGraph Studio** (see each step of the graph)
+```bash
+uv run langgraph dev
+```
 
-**Default**: OpenAI with `o3-mini` model. To switch providers, edit `utils/models.py` following the instructions below.
+**Tests**
+```bash
+uv run pytest -q
+```
 
-**Note**: Notebooks automatically add the project root to Python's path, so they can import from `utils` regardless of which subdirectory they're in.
+---
 
-### Azure OpenAI Instructions
+## Project structure
 
-If you are using Azure OpenAI instead of OpenAI, follow these steps:
+```
+agents/music_store/
+  music_agent.py                     Music sub-agent + 4 SQL tools
+  invoice_agent.py                   Invoice sub-agent + 3 SQL tools
+  music_store_supervisor.py          Supervisor that routes to the sub-agents
+  music_store_supervisor_with_interrupt.py               + identity check
+  memory_enabled_music_store_supervisor_with_interrupt.py + identity check + memory (main graph)
+app/
+  streamlit_app.py                   Chat page
+  chat_logic.py                      Glue between the page and the agents (tested)
+utils/
+  models.py                          Model, backup model, retry logic
+  utils.py                           Loads the database once
+data/Chinook_Sqlite.sql              Music-store sample database
+tests/                               45 tests, no API keys needed
+```
 
-1. **Set environment variables** in your `.env` file:
-   ```
-   AZURE_OPENAI_API_KEY=your_api_key
-   AZURE_OPENAI_ENDPOINT=your_endpoint
-   AZURE_OPENAI_API_VERSION=2024-03-01-preview
-   ```
+The other example agents from the original repo (weather, email, research, deep agent) are still in `agents/`
+but are not registered in `langgraph.json`, so they don't need extra API keys.
 
-2. **Update `utils/models.py`**:
-   - Comment out the "Default Models" section (lines 20-28)
-   - Uncomment the "AZURE OpenAI Version" section (lines 31-57)
-   - Configure the `azure_deployment` name to match your deployment
+---
 
-3. **Done!** All agents and notebooks will automatically use the Azure model
+## Known limitations
 
-### AWS Bedrock Instructions
+- **Identity is knowledge-based**: knowing a real customer ID is enough to be verified. A real system would add a second factor (for example, email + phone, or a one-time code).
+- **Free-tier limits**: Groq's free plan caps requests per minute; very fast back-to-back questions may hit it (the backup model helps).
+- **Demo data**: Chinook is a fictional store; memory is held in RAM and resets when the app restarts.
 
-If you are using AWS Bedrock instead of OpenAI, follow these steps:
+## Next steps
 
-1. **Set environment variables** in your `.env` file:
-   ```
-   AWS_ACCESS_KEY_ID=your_access_key
-   AWS_SECRET_ACCESS_KEY=your_secret_key
-   AWS_REGION_NAME=us-east-1
-   AWS_MODEL_ARN=your_model_arn
-   ```
+- A **Refund agent** that drafts a refund and waits for human approval before "executing" it
+- **Langfuse tracing** to see every step and its cost
+- An **evaluation set** of ~20 questions to compare Groq vs Gemini on accuracy and routing
 
-2. **Update `utils/models.py`**:
-   - Comment out the "Default Models" section (lines 20-28)
-   - Uncomment the "Bedrock Version" section (lines 60-78)
-   - Configure the model settings as needed
+---
 
-3. **Done!** All agents and notebooks will automatically use the Bedrock model
-
-### Google Vertex AI Instructions
-
-If you are using Google Vertex AI instead of OpenAI, follow these steps:
-
-1. **Set up Google Cloud credentials**
-   - Create a service account in your Google Cloud project with Vertex AI permissions
-   - Download the service account JSON key file
-   - Save it as `vertexCred.json` in the project root directory
-
-2. **Configure environment variables** in your `.env` file:
-   ```
-   GOOGLE_APPLICATION_CREDENTIALS=./vertexCred.json
-   ```
-
-3. **Update `utils/models.py`**:
-   - Comment out the "Default Models" section (lines 20-28)
-   - Uncomment the "Google Vertex AI version" section (lines 81-100)
-   - The setup automatically handles credential paths using `Path(__file__)`
-
-4. **Done!** All agents and notebooks will automatically use the Vertex AI model
-
-**Note:** Make sure `vertexCred.json` is added to your `.gitignore` to avoid committing credentials.
-
-## Getting Started
-
-### Recommended Learning Path
-
-1. **Start with 101** - `notebooks/101/`
-   - Begin with `101_langchain_langgraph.ipynb` to learn LangChain + LangGraph fundamentals
-   - Continue with `102_middleware.ipynb` for middleware and human-in-the-loop patterns
-
-2. **Progress to 201** - `notebooks/201/`
-   - Explore `email_agent.ipynb` for a complete stateful agent example
-   - Build multi-agent systems with `multi_agent.ipynb`
-   - Learn Deep Agents with `deepagents.ipynb` -- progressively build a research agent with AGENTS.md, skills, backends, memory, and HITL
-
-3. **Run Agents in Studio**
-   - Use `langgraph dev` to launch all agents in LangGraph Studio
-   - Try the Deep Agent (`agents/deep_agent/`) -- ask it to research a topic and write a LinkedIn post
-
-### Resources
-
-- **[LangChain Documentation](https://docs.langchain.com/oss/python/langchain/overview)** - Complete LangChain reference
-- **[LangGraph Documentation](https://docs.langchain.com/oss/python/langgraph/overview)** - LangGraph guides and API reference
-- **[Deep Agents Documentation](https://docs.langchain.com/oss/python/deepagents/)** - Deep Agents harness reference
-- **[LangChain vs LangGraph vs Deep Agents](https://docs.langchain.com/oss/python/concepts/products)** - How the frameworks relate
-- **[LangChain Academy](https://academy.langchain.com/)** - Free courses with video tutorials
-- **[LangSmith](https://smith.langchain.com)** - Debugging and monitoring for LLM applications
+**Author:** Sudharshana Suryanarayanan · Built on LangChain, LangGraph and Streamlit
